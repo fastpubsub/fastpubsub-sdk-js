@@ -15,6 +15,10 @@ All notable changes to this project are documented in this file.
   the WebSocket event loop.
 - Added tree-shakable subpath export `./filters/latest-only`.
 
+### Changed
+
+- Renamed the published npm package to `@fastpubsub-sdk/client`.
+
 ## 0.2.1 - 2026-06-15
 
 Initial TypeScript SDK port for FastPubSubNetwork contract v0.1.

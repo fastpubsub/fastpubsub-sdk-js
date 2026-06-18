@@ -83,7 +83,7 @@ export interface FilterInboundResult {
  *
  * @example
  * ```ts
- * import { type Filter, type RouteContext } from "fastpubsub-sdk-js";
+ * import { type Filter, type RouteContext } from "@fastpubsub-sdk/client";
  *
  * class AddByteFilter implements Filter {
  *   outbound(_ctx: RouteContext, payload: Uint8Array): Uint8Array[] {

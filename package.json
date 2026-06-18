@@ -1,5 +1,5 @@
 {
-  "name": "fastpubsub-sdk-js",
+  "name": "@fastpubsub-sdk/client",
   "version": "0.2.1",
   "description": "TypeScript SDK for FastPubSubNetwork realtime message transport.",
   "license": "MIT OR Apache-2.0",
@@ -85,6 +85,9 @@
     "messaging",
     "gaming"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "@stablelib/chacha20poly1305": "^2.0.1",
     "ws": "^8.18.0"

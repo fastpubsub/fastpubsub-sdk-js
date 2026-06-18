@@ -26,7 +26,7 @@ Kept for later work:
 ## Install
 
 ```bash
-npm install fastpubsub-sdk-js
+npm install @fastpubsub-sdk/client
 ```
 
 For local development:
@@ -46,7 +46,7 @@ import {
   TenantGrant,
   createAccessToken,
   open
-} from "fastpubsub-sdk-js";
+} from "@fastpubsub-sdk/client";
 
 const session = open("globaltest");
 await session.resolveEdge();
@@ -77,7 +77,7 @@ console.log(message?.channel, message?.payload);
 Use this when you already know the edge URL and access token.
 
 ```ts
-import { createWebSocket } from "fastpubsub-sdk-js";
+import { createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -89,7 +89,7 @@ const client = await createWebSocket("globaltest", "AT_token")
 The package is ESM and browser-friendly. In a browser build, the SDK uses `globalThis.WebSocket`. The Node.js `ws` package is only used when no browser WebSocket exists.
 
 ```ts
-import { createWebSocket } from "fastpubsub-sdk-js";
+import { createWebSocket } from "@fastpubsub-sdk/client";
 ```
 
 Parcel can bundle this import for browser apps.
@@ -97,7 +97,7 @@ Parcel can bundle this import for browser apps.
 For smaller bundles, import a filter from its own module:
 
 ```ts
-import { CompressedFilter } from "fastpubsub-sdk-js/filters/compressed";
+import { CompressedFilter } from "@fastpubsub-sdk/client/filters/compressed";
 ```
 
 The package uses `"sideEffects": false`, and each filter lives in its own ESM module. Bundlers such as Parcel, Rollup, and esbuild can remove filters that are not imported.
@@ -107,7 +107,7 @@ The package uses `"sideEffects": false`, and each filter lives in its own ESM mo
 The filter API matches the Rust SDK pipeline. Outbound filters run in reverse registration order. Inbound filters run in registration order.
 
 ```ts
-import { CompressedFilter, createWebSocket } from "fastpubsub-sdk-js";
+import { CompressedFilter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -124,9 +124,9 @@ Register filters from the outside view to the inside view. Outbound filters run 
 For small bundles, import filters from their own modules:
 
 ```ts
-import { CompressedFilter } from "fastpubsub-sdk-js/filters/compressed";
-import { Delta32Filter } from "fastpubsub-sdk-js/filters/delta";
-import { EncryptionFilter } from "fastpubsub-sdk-js/filters/encryption";
+import { CompressedFilter } from "@fastpubsub-sdk/client/filters/compressed";
+import { Delta32Filter } from "@fastpubsub-sdk/client/filters/delta";
+import { EncryptionFilter } from "@fastpubsub-sdk/client/filters/encryption";
 ```
 
 Use wider prefixes only when all child channels need the same filter. For example, `public.` covers `public.chat` and `public.state`.
@@ -136,7 +136,7 @@ Use wider prefixes only when all child channels need the same filter. For exampl
 Use compression for text, JSON, and repeated binary data. Do not use it for already compressed media.
 
 ```ts
-import { CompressedFilter, createWebSocket } from "fastpubsub-sdk-js";
+import { CompressedFilter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -155,7 +155,7 @@ import {
   CryptoKeyManager,
   EncryptionFilter,
   createWebSocket
-} from "fastpubsub-sdk-js";
+} from "@fastpubsub-sdk/client";
 
 const keys = new CryptoKeyManager();
 
@@ -177,7 +177,7 @@ import {
   CryptoKeyManager,
   EncryptionFilter,
   createWebSocket
-} from "fastpubsub-sdk-js";
+} from "@fastpubsub-sdk/client";
 
 const keys = new CryptoKeyManager();
 keys.addCurrent(1, new Uint8Array(32).fill(9));
@@ -197,7 +197,7 @@ const client = await createWebSocket("globaltest", "AT_token")
 Use fragmentation when one payload can be larger than a comfortable WebSocket frame. The subscription must include the main channel and the control channel.
 
 ```ts
-import { FragmentFilter, createWebSocket } from "fastpubsub-sdk-js";
+import { FragmentFilter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -217,7 +217,7 @@ console.log(message?.payload.length);
 Use delta filters for binary state with a stable layout. `Delta32Filter` is a good fit for `u32`, `i32`, and `f32` style data.
 
 ```ts
-import { Delta32Filter, createWebSocket } from "fastpubsub-sdk-js";
+import { Delta32Filter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -238,7 +238,7 @@ await client.publish("tenant_1", "game.state.player1", state);
 Use channel batching for many small messages on the same channel.
 
 ```ts
-import { ChannelBatchFilter, createWebSocket } from "fastpubsub-sdk-js";
+import { ChannelBatchFilter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -256,7 +256,7 @@ await client.publish("tenant_1", "metrics.mouse", "x=12");
 Use `SendRateFilter` when only the latest value matters.
 
 ```ts
-import { SendRateFilter, createWebSocket } from "fastpubsub-sdk-js";
+import { SendRateFilter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -279,7 +279,7 @@ Use it for high-frequency streams such as player position or sensor data where
 late packets are useless.
 
 ```ts
-import { LatestOnlyFilter, createWebSocket } from "fastpubsub-sdk-js";
+import { LatestOnlyFilter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -301,7 +301,7 @@ Inbound messages without a `LatestOnlyFilter` header follow `InvalidPrefixPolicy
 Change the policy with `withInvalidPrefixPolicy`:
 
 ```ts
-import { InvalidPrefixPolicy, LatestOnlyFilter } from "fastpubsub-sdk-js";
+import { InvalidPrefixPolicy, LatestOnlyFilter } from "@fastpubsub-sdk/client";
 
 LatestOnlyFilter.fromMillis(60_000)
   .withInvalidPrefixPolicy(InvalidPrefixPolicy.Drop);
@@ -311,7 +311,7 @@ When a stale message is dropped, the filter emits a warning `FilterNotice`.
 Enable `onWebSocketEvent` on the builder to receive it as `filterNotice`:
 
 ```ts
-import { createWebSocket } from "fastpubsub-sdk-js";
+import { createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .onWebSocketEvent((event) => {
@@ -325,7 +325,7 @@ const client = await createWebSocket("globaltest", "AT_token")
 For smaller bundles, import the filter from its own module:
 
 ```ts
-import { LatestOnlyFilter } from "fastpubsub-sdk-js/filters/latest-only";
+import { LatestOnlyFilter } from "@fastpubsub-sdk/client/filters/latest-only";
 ```
 
 ### Bandwidth Limit Example
@@ -333,7 +333,7 @@ import { LatestOnlyFilter } from "fastpubsub-sdk-js/filters/latest-only";
 Use `BandwidthLimiterFilter` when one prefix must share one byte-per-second limit.
 
 ```ts
-import { BandwidthLimiterFilter, createWebSocket } from "fastpubsub-sdk-js";
+import { BandwidthLimiterFilter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
@@ -357,7 +357,7 @@ const client = await createWebSocket("globaltest", "AT_token")
 Use `DebugLogFilter` only for development or diagnostics.
 
 ```ts
-import { DebugLogFilter, createWebSocket } from "fastpubsub-sdk-js";
+import { DebugLogFilter, createWebSocket } from "@fastpubsub-sdk/client";
 
 const client = await createWebSocket("globaltest", "AT_token")
   .endpoint("wss://edge.example/ws")
