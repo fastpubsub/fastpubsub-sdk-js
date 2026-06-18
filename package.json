@@ -1,12 +1,12 @@
 {
   "name": "@fastpubsub-sdk/client",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "TypeScript SDK for FastPubSubNetwork realtime message transport.",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://fastpubsub.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/fastpubsub/FastPubSub-sdk-js.git"
+    "url": "https://github.com/fastpubsub/fastpubsub-sdk-js.git"
   },
   "type": "module",
   "sideEffects": false,
