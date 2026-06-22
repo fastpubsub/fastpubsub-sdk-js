@@ -33,6 +33,13 @@ export async function fetchWithTimeout(
     throw new ApiError("fetch_missing", "fetch is not available in this runtime");
   }
   const controller = new AbortController();
+  const externalSignal = init.signal;
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) {
+    controller.abort();
+  } else {
+    externalSignal?.addEventListener("abort", abortFromCaller, { once: true });
+  }
   const timeout = setTimeout(() => controller.abort(), config.timeoutMs ?? defaultTimeoutMs);
   try {
     return await fetchImpl(url, { ...init, signal: controller.signal });
@@ -40,6 +47,7 @@ export async function fetchWithTimeout(
     throw new ApiError("network_error", error instanceof Error ? error.message : String(error));
   } finally {
     clearTimeout(timeout);
+    externalSignal?.removeEventListener("abort", abortFromCaller);
   }
 }
 

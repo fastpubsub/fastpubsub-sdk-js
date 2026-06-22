@@ -17,10 +17,17 @@ import { ping, type EdgeCandidate, type SelectedEdge } from "./discovery.js";
 import type { HttpClientConfig } from "./http.js";
 import { SubscriptionRegistry, SubscriptionSpec } from "./subscriptions.js";
 
+/** Selected transport endpoints supplied by a discovery-aware session. */
+export interface ResolvedTransportEndpoint {
+  readonly endpoint: string;
+  readonly apiBase: string;
+}
+
 /**
- * Builds a default WebSocket URL from the overlay name.
+ * Builds a fallback WebSocket URL from the overlay name.
  *
- * This is only a fallback. Normal code should use discovery first.
+ * Application code should use `open(overlay).webSocket(token).build()` so the
+ * session can resolve a real edge automatically.
  */
 export function overlayNetworkEndpoint(overlay: string): string {
   return `wss://${overlay}.fastpubsub.invalid/ws`;
@@ -29,12 +36,13 @@ export function overlayNetworkEndpoint(overlay: string): string {
 /**
  * Builder for one SDK client.
  *
- * Use it to set the endpoint, filters, filter timer, and event handler.
+ * Use it to set filters, filter timer, and event handler. A builder returned
+ * by `FastPubSubSession.webSocket()` resolves its endpoint during `build()`.
  *
  * @example
  * ```ts
- * const client = await createWebSocket("globaltest", "AT_token")
- *   .endpoint("wss://edge.example/ws")
+ * const session = open("globaltest");
+ * const client = await session.webSocket("AT_token")
  *   .addFilter("tenant_1", "public.", new CompressedFilter())
  *   .build();
  * ```
@@ -48,6 +56,7 @@ export class FastPubSubBuilder<T extends Transport = Transport> {
   private onWebSocketEventValue: ((event: WebSocketEvent) => void) | undefined;
   private httpConfigValue: HttpClientConfig | undefined;
   private webSocketFactoryValue: WebSocketFactory | undefined;
+  private endpointResolverValue: (() => Promise<ResolvedTransportEndpoint>) | undefined;
 
   constructor(
     private readonly overlay: string,
@@ -60,6 +69,17 @@ export class FastPubSubBuilder<T extends Transport = Transport> {
    */
   endpoint(url: string): this {
     this.endpointValue = url;
+    return this;
+  }
+
+  /**
+   * Defers endpoint resolution until `build()`.
+   *
+   * @internal Used by `FastPubSubSession`; applications normally should not
+   * need to set an edge endpoint themselves.
+   */
+  resolveEndpoint(resolver: () => Promise<ResolvedTransportEndpoint>): this {
+    this.endpointResolverValue = resolver;
     return this;
   }
 
@@ -132,8 +152,15 @@ export class FastPubSubBuilder<T extends Transport = Transport> {
    * Connects the transport and returns a ready client.
    */
   async build(): Promise<FastPubSub<T>> {
-    const endpoint = this.endpointValue ?? overlayNetworkEndpoint(this.overlay);
-    const apiBase = this.apiBaseValue ?? `https://${this.overlay}.fastpubsub.com`;
+    let endpoint = this.endpointValue;
+    let apiBase = this.apiBaseValue;
+    if (!endpoint && this.endpointResolverValue) {
+      const resolved = await this.endpointResolverValue();
+      endpoint = resolved.endpoint;
+      apiBase ??= resolved.apiBase;
+    }
+    endpoint ??= overlayNetworkEndpoint(this.overlay);
+    apiBase ??= `https://${this.overlay}.fastpubsub.com`;
     const transport = this.transportFactory();
     const params: TransportConnectParams = {
       filters: this.filtersValue,

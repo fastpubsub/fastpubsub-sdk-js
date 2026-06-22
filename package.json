@@ -1,6 +1,6 @@
 {
   "name": "@fastpubsub-sdk/client",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "TypeScript SDK for FastPubSubNetwork realtime message transport.",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://fastpubsub.com",

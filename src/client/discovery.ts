@@ -24,6 +24,24 @@ export interface SelectedEdge {
 }
 
 /**
+ * Bounds for fast edge selection. Bootstrap should return candidates ordered by
+ * its geographic hint, so probing four of them avoids waiting on a distant or
+ * unhealthy edge without normally changing the selected region.
+ */
+export interface EdgeSelectionOptions {
+  /** Maximum bootstrap candidates to probe. Default: 4. */
+  readonly maxCandidates?: number;
+  /** Timeout of one edge /ping request. Default: 1000 ms. */
+  readonly pingTimeoutMs?: number;
+  /** Time to collect competing pings after the first success. Default: 200 ms. */
+  readonly selectionWindowMs?: number;
+}
+
+const DEFAULT_MAX_CANDIDATES = 4;
+const DEFAULT_PING_TIMEOUT_MS = 1000;
+const DEFAULT_SELECTION_WINDOW_MS = 200;
+
+/**
  * Bootstrap API URL.
  */
 export function defaultBootstrapUrl(overlay: string): string {
@@ -34,26 +52,29 @@ export function defaultBootstrapUrl(overlay: string): string {
  * Checks API availability without authorization.
  */
 export async function ping(apiBase: string, config: HttpClientConfig = {}): Promise<void> {
-  const response = await fetchWithTimeout(apiUrl(apiBase, "ping"), { method: "GET" }, config, 3000);
-  const body = await expectOkText(response);
-  if (body.trim() !== "pong") {
-    throw new ApiError("unexpected_body", body);
-  }
+  await pingWithOptions(apiBase, config, config.timeoutMs ?? 3000);
 }
 
 /**
  * Pings many API base URLs and returns up to three fastest successful results.
+ * An unavailable edge no longer makes an otherwise healthy result fail.
  */
 export async function pingMany(apiBases: readonly string[], config: HttpClientConfig = {}): Promise<PingManyResult> {
-  const results = await Promise.all(
+  const settled = await Promise.allSettled(
     apiBases.map(async (apiBase) => {
       const started = nowMs();
       await ping(apiBase, config);
       return { apiBase, durationMs: nowMs() - started };
     })
   );
-  results.sort((a, b) => a.durationMs - b.durationMs);
-  return { timings: results.slice(0, 3) };
+  const timings = settled
+    .filter((result): result is PromiseFulfilledResult<PingTiming> => result.status === "fulfilled")
+    .map((result) => result.value)
+    .sort((a, b) => a.durationMs - b.durationMs);
+  if (timings.length === 0) {
+    throw new DiscoveryError("no_reachable_edges", "no edge ping succeeded");
+  }
+  return { timings: timings.slice(0, 3) };
 }
 
 /**
@@ -97,21 +118,107 @@ export async function fetchEdgeCandidates(
 }
 
 /**
- * Selects the fastest edge by REST ping.
+ * Selects the fastest available edge without waiting for every candidate's
+ * timeout. After the first success the SDK briefly collects competitors, then
+ * aborts outstanding pings and chooses the fastest completed measurement.
  */
-export async function selectFastestEdge(candidates: readonly EdgeCandidate[], config: HttpClientConfig = {}): Promise<SelectedEdge> {
+export async function selectFastestEdge(
+  candidates: readonly EdgeCandidate[],
+  config: HttpClientConfig = {},
+  options: EdgeSelectionOptions = {}
+): Promise<SelectedEdge> {
   if (candidates.length === 0) {
     throw new DiscoveryError("no_candidates", "no edge candidates");
   }
-  const fastest = await pingFastest(
-    candidates.map((candidate) => candidate.apiBase),
-    config
-  );
-  const candidate = candidates.find((item) => item.apiBase === fastest.apiBase);
+  const probeCandidates = candidates.slice(0, normalizeMaxCandidates(options.maxCandidates));
+  const timings = await probeCandidatesWithinBudget(probeCandidates, config, options);
+  const fastest = timings[0];
+  if (!fastest) {
+    throw new DiscoveryError("no_reachable_edges", "no edge ping succeeded");
+  }
+  const candidate = probeCandidates.find((item) => item.apiBase === fastest.apiBase);
   if (!candidate) {
-    throw new DiscoveryError("candidate_not_found", "candidate was not found after ping");
+    throw new DiscoveryError("candidate_not_found", "candidate not found after ping");
   }
   return { candidate, pingMs: fastest.durationMs };
+}
+
+async function probeCandidatesWithinBudget(
+  candidates: readonly EdgeCandidate[],
+  config: HttpClientConfig,
+  options: EdgeSelectionOptions
+): Promise<PingTiming[]> {
+  const pingTimeoutMs = normalizePositiveMs(options.pingTimeoutMs, config.timeoutMs ?? DEFAULT_PING_TIMEOUT_MS);
+  const selectionWindowMs = normalizeNonNegativeMs(options.selectionWindowMs, DEFAULT_SELECTION_WINDOW_MS);
+  const controllers = candidates.map(() => new AbortController());
+  const timings: PingTiming[] = [];
+
+  return new Promise<PingTiming[]>((resolve, reject) => {
+    let completed = 0;
+    let finished = false;
+    let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = () => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      if (selectionTimer !== undefined) {
+        clearTimeout(selectionTimer);
+      }
+      for (const controller of controllers) {
+        controller.abort();
+      }
+      timings.sort((a, b) => a.durationMs - b.durationMs);
+      if (timings.length > 0) {
+        resolve(timings);
+      } else {
+        reject(new DiscoveryError("no_reachable_edges", "no edge ping succeeded"));
+      }
+    };
+
+    candidates.forEach((candidate, index) => {
+      const controller = controllers[index];
+      if (!controller) {
+        return;
+      }
+      const started = nowMs();
+      void pingWithOptions(candidate.apiBase, config, pingTimeoutMs, controller.signal)
+        .then(() => {
+          timings.push({ apiBase: candidate.apiBase, durationMs: nowMs() - started });
+          if (timings.length === 1) {
+            if (selectionWindowMs === 0) {
+              finish();
+            } else {
+              selectionTimer = setTimeout(finish, selectionWindowMs);
+            }
+          }
+        })
+        .catch(() => {
+          // One unhealthy edge is expected; only fail if every probe failed.
+        })
+        .finally(() => {
+          completed += 1;
+          if (completed === candidates.length) {
+            finish();
+          }
+        });
+    });
+  });
+}
+
+async function pingWithOptions(
+  apiBase: string,
+  config: HttpClientConfig,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const init: RequestInit = signal ? { method: "GET", signal } : { method: "GET" };
+  const response = await fetchWithTimeout(apiUrl(apiBase, "ping"), init, { ...config, timeoutMs }, timeoutMs);
+  const body = await expectOkText(response);
+  if (body.trim() !== "pong") {
+    throw new ApiError("unexpected_body", body);
+  }
 }
 
 function edgeCandidateFromHost(rawHost: string): EdgeCandidate {
@@ -124,6 +231,21 @@ function edgeCandidateFromHost(rawHost: string): EdgeCandidate {
     wtEndpoint: `https://${host}/wt`,
     region: idPart.toUpperCase()
   };
+}
+
+function normalizeMaxCandidates(value: number | undefined): number {
+  if (value === undefined) {
+    return DEFAULT_MAX_CANDIDATES;
+  }
+  return Math.max(1, Math.floor(value));
+}
+
+function normalizePositiveMs(value: number | undefined, fallback: number): number {
+  return value === undefined ? fallback : Math.max(1, Math.floor(value));
+}
+
+function normalizeNonNegativeMs(value: number | undefined, fallback: number): number {
+  return value === undefined ? fallback : Math.max(0, Math.floor(value));
 }
 
 function nowMs(): number {

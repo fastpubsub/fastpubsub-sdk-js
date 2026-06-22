@@ -1,7 +1,6 @@
 import {
   CreateAccessTokenBuilder,
   TenantGrant,
-  createAccessToken,
   open
 } from "../src/index.js";
 
@@ -10,7 +9,6 @@ async function main(): Promise<void> {
   const masterToken = process.env.FASTPUBSUB_MASTER_TOKEN ?? "";
 
   const session = open(overlay);
-  await session.resolveEdge();
 
   const tokenRequest = new CreateAccessTokenBuilder()
     .createdBy("node-example")
@@ -18,7 +16,7 @@ async function main(): Promise<void> {
     .addTenantGrant(new TenantGrant(["tenant_1"]).allowPub(["public.#"]).allowSub(["public.#"]))
     .build();
 
-  const accessToken = await createAccessToken(session.apiBase(), masterToken, tokenRequest);
+  const accessToken = await session.createAccessToken(masterToken, tokenRequest);
   const client = await session.webSocket(accessToken.token).build();
   const messages = await client.subscribe("tenant_1", "public.#");
 

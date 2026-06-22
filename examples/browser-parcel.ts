@@ -1,9 +1,8 @@
-import { createWebSocket } from "../src/index.js";
+import { open } from "../src/index.js";
 
 async function runBrowserExample(): Promise<void> {
-  const client = await createWebSocket("globaltest", "AT_token_from_your_server")
-    .endpoint("wss://edge.example/ws")
-    .build();
+  const session = open("globaltest");
+  const client = await session.webSocket("AT_token_from_your_server").build();
 
   const messages = await client.subscribe("tenant_1", "public.#");
   await client.publish("tenant_1", "public.chat", "hello from browser");

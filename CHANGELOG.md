@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.3.0 - 2026-06-22
+
+### Added
+
+- `session.webSocket(token).build()` and `session.webTransport(token).build()`
+  now resolve an edge automatically when the session has not selected one yet.
+- Added `session.createAccessToken(masterToken, request)`, which resolves an
+  edge automatically before calling the token API for trusted backend use.
+- Added fast edge selection options: bounded candidate probes, a short
+  post-success selection window, and per-probe timeouts.
+- Added optional `resolveEdge({ cache: "prefer" })` fast path. In browser
+  windows it persists the validated selection in `localStorage`; applications
+  and Web Workers can provide an `EdgeSelectionCache` implementation.
+- Added `MemoryEdgeSelectionCache` for Node.js, workers, and tests.
+
+### Changed
+
+- Edge probing no longer waits for every candidate timeout. It aborts remaining
+  pings after the selection window and chooses the fastest successful result.
+- One unavailable edge no longer makes `pingMany` fail when other edges answer.
+
 ## 0.2.1 - 2026-06-17
 
 ### Added

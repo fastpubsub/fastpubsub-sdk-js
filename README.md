@@ -44,12 +44,10 @@ npm run build
 import {
   CreateAccessTokenBuilder,
   TenantGrant,
-  createAccessToken,
   open
 } from "@fastpubsub-sdk/client";
 
 const session = open("globaltest");
-await session.resolveEdge();
 
 const request = new CreateAccessTokenBuilder()
   .createdBy("my-service")
@@ -61,7 +59,7 @@ const request = new CreateAccessTokenBuilder()
   )
   .build();
 
-const token = await createAccessToken(session.apiBase(), "MT_master_token", request);
+const token = await session.createAccessToken("MT_master_token", request);
 
 const client = await session.webSocket(token.token).build();
 const messages = await client.subscribe("tenant_1", "public.#");
@@ -72,24 +70,38 @@ const message = await messages.recv();
 console.log(message?.channel, message?.payload);
 ```
 
-## Direct WebSocket
+## Fast Edge Selection
 
-Use this when you already know the edge URL and access token.
+`await session.webSocket(token).build()` resolves an edge automatically when
+needed. It probes up to four bootstrap candidates in parallel, collects
+competitors for 200 ms after the first response, and aborts remaining probes;
+an unreachable edge cannot hold startup for its full timeout.
+
+Automatic resolution already uses the validated cache. Call `resolveEdge` only
+when an app needs to prewarm discovery or display the selected edge:
 
 ```ts
-import { createWebSocket } from "@fastpubsub-sdk/client";
-
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
-  .build();
+const session = open("globaltest");
+const edge = await session.resolveEdge({
+  cache: "prefer",
+  cacheTtlMs: 30 * 60_000,
+  maxCandidates: 4,
+  pingTimeoutMs: 800,
+  selectionWindowMs: 200
+});
 ```
+
+The cache is checked with a short `/ping` before use; a stale or failed entry
+automatically falls back to bootstrap discovery. Browser windows persist it in
+`localStorage`. For a Worker, Node.js, or custom persistence, pass an
+`EdgeSelectionCache` implementation through `edgeCache`.
 
 ## ParcelJS
 
 The package is ESM and browser-friendly. In a browser build, the SDK uses `globalThis.WebSocket`. The Node.js `ws` package is only used when no browser WebSocket exists.
 
 ```ts
-import { createWebSocket } from "@fastpubsub-sdk/client";
+import { open } from "@fastpubsub-sdk/client";
 ```
 
 Parcel can bundle this import for browser apps.
@@ -107,10 +119,10 @@ The package uses `"sideEffects": false`, and each filter lives in its own ESM mo
 The filter API matches the Rust SDK pipeline. Outbound filters run in reverse registration order. Inbound filters run in registration order.
 
 ```ts
-import { CompressedFilter, createWebSocket } from "@fastpubsub-sdk/client";
+import { CompressedFilter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .addFilter("tenant_1", "public.", new CompressedFilter())
   .build();
 ```
@@ -136,10 +148,10 @@ Use wider prefixes only when all child channels need the same filter. For exampl
 Use compression for text, JSON, and repeated binary data. Do not use it for already compressed media.
 
 ```ts
-import { CompressedFilter, createWebSocket } from "@fastpubsub-sdk/client";
+import { CompressedFilter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .addFilter("tenant_1", "public.chat.", new CompressedFilter())
   .build();
 
@@ -154,7 +166,7 @@ The default algorithm is `ChaCha20-Poly1305`, like the Rust SDK. `AES-GCM` uses 
 import {
   CryptoKeyManager,
   EncryptionFilter,
-  createWebSocket
+  open
 } from "@fastpubsub-sdk/client";
 
 const keys = new CryptoKeyManager();
@@ -162,8 +174,8 @@ const keys = new CryptoKeyManager();
 // The key is always 32 bytes.
 keys.addCurrent(1, new Uint8Array(32).fill(7));
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .addFilter("tenant_1", "private.", new EncryptionFilter(keys))
   .build();
 
@@ -176,14 +188,14 @@ Use `AES-GCM` when you want the browser or Node.js native crypto path:
 import {
   CryptoKeyManager,
   EncryptionFilter,
-  createWebSocket
+  open
 } from "@fastpubsub-sdk/client";
 
 const keys = new CryptoKeyManager();
 keys.addCurrent(1, new Uint8Array(32).fill(9));
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .addFilter(
     "tenant_1",
     "private.",
@@ -197,10 +209,10 @@ const client = await createWebSocket("globaltest", "AT_token")
 Use fragmentation when one payload can be larger than a comfortable WebSocket frame. The subscription must include the main channel and the control channel.
 
 ```ts
-import { FragmentFilter, createWebSocket } from "@fastpubsub-sdk/client";
+import { FragmentFilter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .addFilter("tenant_1", "files.", new FragmentFilter(64 * 1024, 16 * 1024))
   .build();
 
@@ -217,10 +229,10 @@ console.log(message?.payload.length);
 Use delta filters for binary state with a stable layout. `Delta32Filter` is a good fit for `u32`, `i32`, and `f32` style data.
 
 ```ts
-import { Delta32Filter, createWebSocket } from "@fastpubsub-sdk/client";
+import { Delta32Filter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .addFilter("tenant_1", "game.state.", new Delta32Filter(1000))
   .build();
 
@@ -238,10 +250,10 @@ await client.publish("tenant_1", "game.state.player1", state);
 Use channel batching for many small messages on the same channel.
 
 ```ts
-import { ChannelBatchFilter, createWebSocket } from "@fastpubsub-sdk/client";
+import { ChannelBatchFilter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .filterTimerMode("sdkDefault100Hz")
   .addFilter("tenant_1", "metrics.", ChannelBatchFilter.withMaxBytes(10, 1024))
   .build();
@@ -256,10 +268,10 @@ await client.publish("tenant_1", "metrics.mouse", "x=12");
 Use `SendRateFilter` when only the latest value matters.
 
 ```ts
-import { SendRateFilter, createWebSocket } from "@fastpubsub-sdk/client";
+import { SendRateFilter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .filterTimerMode("lowLatency200Hz")
   .addFilter("tenant_1", "player.position.", SendRateFilter.fromMillis(33))
   .build();
@@ -279,10 +291,10 @@ Use it for high-frequency streams such as player position or sensor data where
 late packets are useless.
 
 ```ts
-import { LatestOnlyFilter, createWebSocket } from "@fastpubsub-sdk/client";
+import { LatestOnlyFilter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .addFilter("tenant_1", "player.position.", LatestOnlyFilter.fromMillis(60_000))
   .build();
 
@@ -311,9 +323,10 @@ When a stale message is dropped, the filter emits a warning `FilterNotice`.
 Enable `onWebSocketEvent` on the builder to receive it as `filterNotice`:
 
 ```ts
-import { createWebSocket } from "@fastpubsub-sdk/client";
+import { open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .onWebSocketEvent((event) => {
     if (event.type === "filterNotice") {
       console.log(`filter ${event.level}: ${event.message}`);
@@ -333,10 +346,10 @@ import { LatestOnlyFilter } from "@fastpubsub-sdk/client/filters/latest-only";
 Use `BandwidthLimiterFilter` when one prefix must share one byte-per-second limit.
 
 ```ts
-import { BandwidthLimiterFilter, createWebSocket } from "@fastpubsub-sdk/client";
+import { BandwidthLimiterFilter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .filterTimerMode("sdkDefault100Hz")
   .addFilter(
     "tenant_1",
@@ -357,10 +370,10 @@ const client = await createWebSocket("globaltest", "AT_token")
 Use `DebugLogFilter` only for development or diagnostics.
 
 ```ts
-import { DebugLogFilter, createWebSocket } from "@fastpubsub-sdk/client";
+import { DebugLogFilter, open } from "@fastpubsub-sdk/client";
 
-const client = await createWebSocket("globaltest", "AT_token")
-  .endpoint("wss://edge.example/ws")
+const session = open("globaltest");
+const client = await session.webSocket("AT_token")
   .addFilter("tenant_1", "public.", DebugLogFilter.withOptions("debug.log", {
     inbound: true,
     outbound: true,

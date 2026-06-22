@@ -5,6 +5,7 @@ import {
   decodePublishFrame,
   encodeDeliverFrameForTest,
   LatestOnlyFilter,
+  open,
   type Filter,
   type FilterInboundResult,
   type FilterSendMessage,
@@ -108,6 +109,31 @@ class ThrowInboundFilter implements Filter {
 }
 
 describe("WebSocketTransport", () => {
+  it("resolves an edge automatically when a session builder is built", async () => {
+    const socket = new FakeSocket();
+    const session = open("globaltest", {
+      fetchImpl: async (url: string | URL | Request) => {
+        const value = String(url);
+        if (value === "https://globaltest.fastpubsub.workers.dev/") {
+          return new Response(JSON.stringify({ edges: ["fra.test"] }), { status: 200 });
+        }
+        assert.equal(value, "https://fra.test/ping");
+        return new Response("pong", { status: 200 });
+      }
+    });
+
+    const client = await session
+      .webSocket("AT_token")
+      .webSocketFactory((url) => {
+        assert.equal(url, "wss://fra.test/ws");
+        return socket;
+      })
+      .build();
+
+    assert.equal(client.apiBase(), "https://fra.test");
+    client.close();
+  });
+
   it("subscribes and delivers inbound messages", async () => {
     const socket = new FakeSocket();
     const client = await createWebSocket("globaltest", "AT_token")
