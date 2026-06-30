@@ -96,17 +96,43 @@ describe("REST helpers", () => {
     assert.equal(slowRequestAborted, true);
   });
 
+  it("selects by the second ping after warming each edge", async () => {
+    const calls = new Map<string, number>();
+    const fetchImpl = (url: string | URL | Request): Promise<Response> => {
+      const host = new URL(String(url)).hostname.split(".")[0] ?? "";
+      const call = (calls.get(host) ?? 0) + 1;
+      calls.set(host, call);
+      if (host === "first-fast") {
+        return delayResponse(call === 1 ? 1 : 80, "pong");
+      }
+      if (host === "second-fast") {
+        return delayResponse(call === 1 ? 60 : 5, "pong");
+      }
+      return delayResponse(1000, "pong");
+    };
+
+    const selected = await selectFastestEdge(
+      [candidate("first-fast"), candidate("second-fast")],
+      { fetchImpl },
+      { selectionWindowMs: 100, pingTimeoutMs: 1000 }
+    );
+
+    assert.equal(selected.candidate.id, "second-fast");
+    assert.equal(calls.get("first-fast"), 2);
+    assert.equal(calls.get("second-fast"), 2);
+  });
+
   it("uses a validated cached edge without downloading bootstrap again", async () => {
     const edgeCache = new MemoryEdgeSelectionCache();
     let bootstrapCalls = 0;
     const initial = open("globaltest", {
-      fetchImpl: async (url: string | URL | Request) => {
+      fetchImpl: async (url: string | URL | Request, init?: RequestInit) => {
         const value = String(url);
-        if (value === "https://globaltest.fastpubsub.workers.dev/") {
+        if (isBootstrapRequest(value, "https://globaltest.fastpubsub.workers.dev/", init)) {
           bootstrapCalls += 1;
           return new Response(JSON.stringify({ edges: ["cached.test"] }), { status: 200 });
         }
-        assert.equal(value, "https://cached.test/ping");
+        assertPingRequest(value, "https://cached.test/ping", init);
         return new Response("pong", { status: 200 });
       }
     });
@@ -114,8 +140,8 @@ describe("REST helpers", () => {
     assert.equal(bootstrapCalls, 1);
 
     const next = open("globaltest", {
-      fetchImpl: async (url: string | URL | Request) => {
-        assert.equal(String(url), "https://cached.test/ping");
+      fetchImpl: async (url: string | URL | Request, init?: RequestInit) => {
+        assertPingRequest(String(url), "https://cached.test/ping", init);
         return new Response("pong", { status: 200 });
       }
     });
@@ -136,4 +162,22 @@ function delayResponse(delayMs: number, body: string): Promise<Response> {
   return new Promise((resolve) => {
     setTimeout(() => resolve(new Response(body, { status: 200 })), delayMs);
   });
+}
+
+function assertPingRequest(value: string, expectedPath: string, init?: RequestInit): void {
+  const url = new URL(value);
+  assert.equal(`${url.origin}${url.pathname}`, expectedPath);
+  assert.ok(url.searchParams.has("_fps_ping"));
+  assert.equal(init?.method, "GET");
+  assert.equal(init?.headers, undefined);
+}
+
+function isBootstrapRequest(value: string, expectedPath: string, init?: RequestInit): boolean {
+  const url = new URL(value);
+  const matches = `${url.origin}${url.pathname}` === expectedPath && url.searchParams.has("_fps_bootstrap");
+  if (matches) {
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.headers, undefined);
+  }
+  return matches;
 }

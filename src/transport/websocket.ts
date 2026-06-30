@@ -17,12 +17,16 @@ import {
   encodePublishFrame,
   formatSubscribe,
   formatUnsubscribe,
+  isPongLine,
   makeRouteSubscriptionKey,
   parseErrLine,
   parseSubAckLine,
-  validateChannelPattern
+  validateChannelPattern,
+  WS_PING_LINE
 } from "./protocol.js";
+import { LinkQuality, type LinkQualitySnapshot } from "./linkQuality.js";
 import {
+  defaultPublishOptions,
   defaultSubscribeOptions,
   type PublishOptions,
   type SubscribeOptions,
@@ -79,6 +83,9 @@ export class WebSocketTransport implements Transport {
   private overlapTimer: ReturnType<typeof setTimeout> | undefined;
   private closedByUser = false;
   private reconnecting = false;
+  private readonly linkQualityTracker = new LinkQuality();
+  private pingTimer: ReturnType<typeof setInterval> | undefined;
+  private pingIntervalSec: 1 | 3 | 5 | undefined;
 
   /**
    * Opens the WebSocket connection.
@@ -93,9 +100,18 @@ export class WebSocketTransport implements Transport {
     this.metaMode = params.metaMode ?? "none";
     this.onEvent = params.onWebSocketEvent;
     this.factory = params.webSocketFactory;
+    this.pingIntervalSec = normalizePingInterval(params.pingIntervalSec);
     this.closedByUser = false;
     await this.openSocket(false);
     this.startFilterTimer();
+    this.startPingTimer();
+  }
+
+  /**
+   * Snapshot of WebSocket link quality (PING/PONG).
+   */
+  linkQuality(windowSec = 30): LinkQualitySnapshot {
+    return this.linkQualityTracker.snapshot(windowSec);
   }
 
   /**
@@ -103,13 +119,14 @@ export class WebSocketTransport implements Transport {
    *
    * Success means that the transport accepted the message locally and sent it to the socket.
    */
-  async publish(tenant: string, channel: string, payload: Uint8Array, _options: PublishOptions = {}): Promise<void> {
+  async publish(tenant: string, channel: string, payload: Uint8Array, options: PublishOptions = {}): Promise<void> {
     const socket = this.requireOpenSocket();
+    const delivery = options.delivery ?? defaultPublishOptions.delivery;
     const ctx = { tenant, channel };
     const meta = new MetaWriter();
     const payloads = await applyOutboundFilters(this.filters, ctx, payload, meta);
     for (const item of payloads) {
-      socket.send(encodePublishFrame(tenant, channel, item));
+      socket.send(encodePublishFrame(tenant, channel, item, delivery));
     }
   }
 
@@ -245,6 +262,13 @@ export class WebSocketTransport implements Transport {
   }
 
   private handleText(text: string): void {
+    if (isPongLine(text)) {
+      const rttMs = this.linkQualityTracker.recordPong();
+      if (rttMs !== undefined) {
+        this.emit({ type: "rttMeasured", rttMs });
+      }
+      return;
+    }
     const serverError = parseErrLine(text);
     if (serverError !== undefined) {
       this.emit({ type: "error", error: { type: "server", message: serverError } });
@@ -406,7 +430,7 @@ export class WebSocketTransport implements Transport {
     try {
       const payloads = await applyOutboundFiltersUntil(this.filters, endIndex, ctx, message.payload, meta);
       for (const payload of payloads) {
-        socket.send(encodePublishFrame(message.tenant, message.channel, payload));
+        socket.send(encodePublishFrame(message.tenant, message.channel, payload, "broadcast"));
       }
     } catch (error) {
       this.emit({
@@ -436,6 +460,51 @@ export class WebSocketTransport implements Transport {
   private emit(event: WebSocketEvent): void {
     this.onEvent?.(event);
   }
+
+  private startPingTimer(): void {
+    this.stopPingTimer();
+    if (!this.pingIntervalSec) {
+      return;
+    }
+    const intervalMs = this.pingIntervalSec * 1000;
+    this.pingTimer = setInterval(() => {
+      void this.maybeSendPing();
+    }, intervalMs);
+  }
+
+  private stopPingTimer(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = undefined;
+    }
+  }
+
+  private async maybeSendPing(): Promise<void> {
+    const socket = this.ws;
+    if (!socket || socket.readyState !== WS_OPEN) {
+      return;
+    }
+    if (!this.linkQualityTracker.beginPing()) {
+      this.linkQualityTracker.expirePending(10_000);
+      return;
+    }
+    try {
+      socket.send(WS_PING_LINE);
+    } catch (error) {
+      this.linkQualityTracker.expirePending(0);
+      this.emit({
+        type: "error",
+        error: { type: "transport", operation: "ping", message: errorToMessage(error) }
+      });
+    }
+  }
+}
+
+function normalizePingInterval(value: number | undefined): 1 | 3 | 5 | undefined {
+  if (value === 1 || value === 3 || value === 5) {
+    return value;
+  }
+  return undefined;
 }
 
 function overlapDedupKey(tenant: string, channel: string, payload: Uint8Array): bigint {

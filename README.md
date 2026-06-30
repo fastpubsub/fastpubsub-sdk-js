@@ -18,6 +18,8 @@ Working now:
 - Latest message and latest state helpers.
 - Filter pipeline and Rust-compatible filter payload formats.
 - Compression, encryption, fragmentation, delta, batching, send-rate, bandwidth, and latest-only filters.
+- WS application `PING`/`PONG` link quality (`pingIntervalSec`, `linkQuality()`, event `rttMeasured`).
+- Publish frame v2 with `delivery` mode (`broadcast`, `deliverOneLowLatency`, `deliverOneRandom`).
 
 Kept for later work:
 
@@ -70,12 +72,55 @@ const message = await messages.recv();
 console.log(message?.channel, message?.payload);
 ```
 
+## Publish Delivery Modes
+
+`publish()` always sends a legacy v1 frame (broadcast). Use
+`publishWithOptions` when you need deliver-one routing:
+
+```ts
+await client.publishWithOptions("tenant_1", "public.chat", data, {
+  delivery: "deliverOneLowLatency"
+});
+```
+
+| `delivery` | Wire | Behaviour |
+|------------|------|-----------|
+| `"broadcast"` | v1 frame (no tag) | All overlay target nodes and all local subscribers |
+| `"deliverOneLowLatency"` | v2, mode `1` | One overlay node with lowest inter-node latency among nodes with subscribers; one random local subscribed connection on the edge |
+| `"deliverOneRandom"` | v2, mode `2` | One random overlay node with subscribers; one random local subscribed connection |
+
+If no subscribers exist, deliver-one modes do nothing. Overlay routing
+requires an updated perimeter.
+
+## WS Link Quality
+
+HTTP `GET /ping` during edge selection measures which edge to connect to.
+After the WebSocket is open, optional application `PING`/`PONG` measures RTT on
+the active connection. The perimeter only answers `PONG`; it does not track
+client RTT.
+
+```ts
+const client = await session.webSocket(token)
+  .pingIntervalSec(3)
+  .onWebSocketEvent((event) => {
+    if (event.type === "rttMeasured") {
+      console.log("rtt ms", event.rttMs);
+    }
+  })
+  .build();
+
+const { lastRttMs, medianRttMs } = client.linkQuality(30);
+```
+
+Allowed intervals are `1`, `3`, and `5` seconds. Omit `pingIntervalSec` to
+disable WS ping.
+
 ## Fast Edge Selection
 
 `await session.webSocket(token).build()` resolves an edge automatically when
 needed. It probes up to four bootstrap candidates in parallel, collects
-competitors for 200 ms after the first response, and aborts remaining probes;
-an unreachable edge cannot hold startup for its full timeout.
+competitors for 200 ms after the first measured response, and aborts remaining
+probes; an unreachable edge cannot hold startup for its full timeout.
 
 Automatic resolution already uses the validated cache. Call `resolveEdge` only
 when an app needs to prewarm discovery or display the selected edge:
@@ -95,6 +140,11 @@ The cache is checked with a short `/ping` before use; a stale or failed entry
 automatically falls back to bootstrap discovery. Browser windows persist it in
 `localStorage`. For a Worker, Node.js, or custom persistence, pass an
 `EdgeSelectionCache` implementation through `edgeCache`.
+
+Bootstrap and `/ping` requests add one-shot query parameters to bypass HTTP
+caches without adding CORS preflight headers. Each timed probe sends one
+warm-up `/ping`, then measures the second `/ping`, so the measured time is a
+real edge round trip rather than a cached `pong` response.
 
 ## ParcelJS
 
@@ -410,3 +460,19 @@ for await (const message of queue) {
 ## Build Output
 
 The build command writes JavaScript and type declarations into `dist/`.
+
+## Limits
+
+- `publishWithOptions` encodes `delivery` in publish frame v2 (`0x02` tag).
+  `broadcast` and `publish()` keep the legacy v1 frame.
+- WS application `PING`/`PONG` measures RTT in the SDK (`pingIntervalSec`,
+  `linkQuality()`, event `rttMeasured`). HTTP `/ping` is only for edge selection.
+- `deliverOneLowLatency` uses overlay latency between nodes; on the local edge
+  it picks one random subscribed connection.
+- WebTransport has no real network task yet.
+- Delivery success means local SDK/transport acceptance, not confirmed delivery
+  to every remote subscriber.
+
+## Changelog
+
+Release notes are in [`CHANGELOG.md`](CHANGELOG.md).

@@ -13,7 +13,7 @@ import {
 import {
   defaultBootstrapUrl,
   fetchEdgeCandidates,
-  ping,
+  pingFastest,
   selectFastestEdge,
   type EdgeCandidate,
   type EdgeSelectionOptions,
@@ -123,14 +123,13 @@ export class FastPubSubSession {
       const cached = await readFreshCacheEntry(edgeCache, this.overlay, options.cacheTtlMs);
       if (cached) {
         try {
-          const started = nowMs();
-          await ping(cached.selected.candidate.apiBase, {
+          const timing = await pingFastest([cached.selected.candidate.apiBase], {
             ...this.httpConfig,
             timeoutMs: options.pingTimeoutMs ?? this.httpConfig.timeoutMs ?? 1000
           });
           this.selectedEdgeValue = {
             candidate: cached.selected.candidate,
-            pingMs: nowMs() - started
+            pingMs: timing.durationMs
           };
           this.candidatesValue = [cached.selected.candidate];
           return this.selectedEdgeValue;
@@ -311,8 +310,4 @@ async function removeCacheEntry(edgeCache: EdgeSelectionCache, overlay: string):
   } catch {
     // Ignore cache cleanup failures.
   }
-}
-
-function nowMs(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
 }

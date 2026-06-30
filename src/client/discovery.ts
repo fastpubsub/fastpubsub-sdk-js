@@ -31,9 +31,9 @@ export interface SelectedEdge {
 export interface EdgeSelectionOptions {
   /** Maximum bootstrap candidates to probe. Default: 4. */
   readonly maxCandidates?: number;
-  /** Timeout of one edge /ping request. Default: 1000 ms. */
+  /** Timeout of each warm-up or measured edge /ping request. Default: 1000 ms. */
   readonly pingTimeoutMs?: number;
-  /** Time to collect competing pings after the first success. Default: 200 ms. */
+  /** Time to collect competing pings after the first measured success. Default: 200 ms. */
   readonly selectionWindowMs?: number;
 }
 
@@ -62,9 +62,8 @@ export async function ping(apiBase: string, config: HttpClientConfig = {}): Prom
 export async function pingMany(apiBases: readonly string[], config: HttpClientConfig = {}): Promise<PingManyResult> {
   const settled = await Promise.allSettled(
     apiBases.map(async (apiBase) => {
-      const started = nowMs();
-      await ping(apiBase, config);
-      return { apiBase, durationMs: nowMs() - started };
+      const durationMs = await measureSecondPing(apiBase, config, config.timeoutMs ?? 3000);
+      return { apiBase, durationMs };
     })
   );
   const timings = settled
@@ -100,7 +99,7 @@ export async function fetchEdgeCandidates(
   bootstrapUrl = defaultBootstrapUrl(overlay),
   config: HttpClientConfig = {}
 ): Promise<EdgeCandidate[]> {
-  const response = await fetchWithTimeout(bootstrapUrl, { method: "GET" }, config, 5000);
+  const response = await fetchWithTimeout(cacheBustedUrl(bootstrapUrl, "_fps_bootstrap"), getInit(), config, 5000);
   const body = await expectOkText(response);
   const parsed = JSON.parse(body) as { edges?: Array<string | { host?: string }> };
   const edges = parsed.edges ?? [];
@@ -119,8 +118,9 @@ export async function fetchEdgeCandidates(
 
 /**
  * Selects the fastest available edge without waiting for every candidate's
- * timeout. After the first success the SDK briefly collects competitors, then
- * aborts outstanding pings and chooses the fastest completed measurement.
+ * timeout. Each candidate gets one warm-up ping, then the measured ping. After
+ * the first measured success the SDK briefly collects competitors, then aborts
+ * outstanding probes and chooses the fastest completed measurement.
  */
 export async function selectFastestEdge(
   candidates: readonly EdgeCandidate[],
@@ -182,10 +182,9 @@ async function probeCandidatesWithinBudget(
       if (!controller) {
         return;
       }
-      const started = nowMs();
-      void pingWithOptions(candidate.apiBase, config, pingTimeoutMs, controller.signal)
-        .then(() => {
-          timings.push({ apiBase: candidate.apiBase, durationMs: nowMs() - started });
+      void measureSecondPing(candidate.apiBase, config, pingTimeoutMs, controller.signal)
+        .then((durationMs) => {
+          timings.push({ apiBase: candidate.apiBase, durationMs });
           if (timings.length === 1) {
             if (selectionWindowMs === 0) {
               finish();
@@ -207,18 +206,46 @@ async function probeCandidatesWithinBudget(
   });
 }
 
+async function measureSecondPing(
+  apiBase: string,
+  config: HttpClientConfig,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<number> {
+  await pingWithOptions(apiBase, config, timeoutMs, signal);
+  const started = nowMs();
+  await pingWithOptions(apiBase, config, timeoutMs, signal);
+  return nowMs() - started;
+}
+
 async function pingWithOptions(
   apiBase: string,
   config: HttpClientConfig,
   timeoutMs: number,
   signal?: AbortSignal
 ): Promise<void> {
-  const init: RequestInit = signal ? { method: "GET", signal } : { method: "GET" };
-  const response = await fetchWithTimeout(apiUrl(apiBase, "ping"), init, { ...config, timeoutMs }, timeoutMs);
+  const response = await fetchWithTimeout(pingUrl(apiBase), getInit(signal), { ...config, timeoutMs }, timeoutMs);
   const body = await expectOkText(response);
   if (body.trim() !== "pong") {
     throw new ApiError("unexpected_body", body);
   }
+}
+
+function pingUrl(apiBase: string): string {
+  return cacheBustedUrl(apiUrl(apiBase, "ping"), "_fps_ping");
+}
+
+function cacheBustedUrl(input: string, paramName: string): string {
+  const url = new URL(input);
+  url.searchParams.set(paramName, `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  return url.toString();
+}
+
+function getInit(signal?: AbortSignal): RequestInit {
+  return {
+    method: "GET",
+    ...(signal ? { signal } : {})
+  };
 }
 
 function edgeCandidateFromHost(rawHost: string): EdgeCandidate {

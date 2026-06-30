@@ -3,6 +3,7 @@ import { BuildError, PublishError } from "../errors.js";
 import { FilterRegistration, defaultFilterTimerMode, type Filter, type FilterTimerMode } from "../filters/index.js";
 import type { MetaMode, SdkMessage } from "../metadata.js";
 import { WebSocketTransport } from "../transport/websocket.js";
+import type { LinkQualitySnapshot } from "../transport/linkQuality.js";
 import { WebTransport } from "../transport/webtransport.js";
 import type {
   PublishOptions,
@@ -57,6 +58,7 @@ export class FastPubSubBuilder<T extends Transport = Transport> {
   private httpConfigValue: HttpClientConfig | undefined;
   private webSocketFactoryValue: WebSocketFactory | undefined;
   private endpointResolverValue: (() => Promise<ResolvedTransportEndpoint>) | undefined;
+  private pingIntervalSecValue: 1 | 3 | 5 | undefined;
 
   constructor(
     private readonly overlay: string,
@@ -139,6 +141,14 @@ export class FastPubSubBuilder<T extends Transport = Transport> {
   }
 
   /**
+   * WS PING interval in seconds: 1, 3, or 5.
+   */
+  pingIntervalSec(seconds: 1 | 3 | 5): this {
+    this.pingIntervalSecValue = seconds;
+    return this;
+  }
+
+  /**
    * Overrides WebSocket creation.
    *
    * This is useful for tests or custom integration.
@@ -168,7 +178,8 @@ export class FastPubSubBuilder<T extends Transport = Transport> {
       metaMode: this.metaModeValue,
       accessToken: this.accessToken,
       ...(this.onWebSocketEventValue ? { onWebSocketEvent: this.onWebSocketEventValue } : {}),
-      ...(this.webSocketFactoryValue ? { webSocketFactory: this.webSocketFactoryValue } : {})
+      ...(this.webSocketFactoryValue ? { webSocketFactory: this.webSocketFactoryValue } : {}),
+      ...(this.pingIntervalSecValue ? { pingIntervalSec: this.pingIntervalSecValue } : {})
     };
     try {
       await transport.connect(endpoint, params);
@@ -216,6 +227,16 @@ export class FastPubSub<T extends Transport = Transport> {
    */
   async ping(): Promise<void> {
     await ping(this.apiBaseValue, this.httpConfigValue);
+  }
+
+  /**
+   * WebSocket link quality from PING/PONG (WebSocket transport only).
+   */
+  linkQuality(windowSec = 30): LinkQualitySnapshot {
+    if (this.transport.kind !== "websocket") {
+      return { lastRttMs: undefined, medianRttMs: undefined };
+    }
+    return (this.transport as unknown as WebSocketTransport).linkQuality(windowSec);
   }
 
   /**

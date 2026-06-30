@@ -1,0 +1,5 @@
+Filter timer (websocket.ts) - Rust ws_task is OK: tokio interval with MissedTickBehavior::Delay, notify_filter_timer collects all on_timer messages before publish. JS still uses setInterval + filterTimerRunning early return; missed ticks are dropped under load and SendRateFilter pending can stall in the browser. Port Rust behavior: setTimeout chain (Delay) or pending catch-up flag; sync collect onTimer then send; note that lowLatency200Hz is a target interval, not a browser guarantee.
+
+RECONNECT text line - Rust opens a candidate WebSocket before closing the old one. JS ignores server RECONNECT and waits for close; optional parity with rust-sdk ws_reconnect.
+
+WebTransport - still a stub without a real transport task.

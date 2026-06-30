@@ -112,12 +112,12 @@ describe("WebSocketTransport", () => {
   it("resolves an edge automatically when a session builder is built", async () => {
     const socket = new FakeSocket();
     const session = open("globaltest", {
-      fetchImpl: async (url: string | URL | Request) => {
+      fetchImpl: async (url: string | URL | Request, init?: RequestInit) => {
         const value = String(url);
-        if (value === "https://globaltest.fastpubsub.workers.dev/") {
+        if (isBootstrapRequest(value, "https://globaltest.fastpubsub.workers.dev/", init)) {
           return new Response(JSON.stringify({ edges: ["fra.test"] }), { status: 200 });
         }
-        assert.equal(value, "https://fra.test/ping");
+        assertPingRequest(value, "https://fra.test/ping", init);
         return new Response("pong", { status: 200 });
       }
     });
@@ -304,4 +304,22 @@ async function waitFor(check: () => boolean, timeoutMs = 1000): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+}
+
+function assertPingRequest(value: string, expectedPath: string, init?: RequestInit): void {
+  const url = new URL(value);
+  assert.equal(`${url.origin}${url.pathname}`, expectedPath);
+  assert.ok(url.searchParams.has("_fps_ping"));
+  assert.equal(init?.method, "GET");
+  assert.equal(init?.headers, undefined);
+}
+
+function isBootstrapRequest(value: string, expectedPath: string, init?: RequestInit): boolean {
+  const url = new URL(value);
+  const matches = `${url.origin}${url.pathname}` === expectedPath && url.searchParams.has("_fps_bootstrap");
+  if (matches) {
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.headers, undefined);
+  }
+  return matches;
 }

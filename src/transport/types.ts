@@ -54,6 +54,8 @@ export interface TransportConnectParams {
   readonly accessToken: string;
   readonly onWebSocketEvent?: (event: WebSocketEvent) => void;
   readonly webSocketFactory?: WebSocketFactory;
+  /** WS ping interval: 1, 3, or 5 seconds. */
+  readonly pingIntervalSec?: 1 | 3 | 5;
 }
 
 /**
@@ -139,7 +141,8 @@ export type WebSocketEvent =
   | { readonly type: "reconnectReady" }
   | { readonly type: "subscriptionConfirmed"; readonly tenant: string; readonly channelPattern: string }
   | { readonly type: "unsubscriptionConfirmed"; readonly tenant: string; readonly channelPattern: string }
-  | { readonly type: "duplicateDropped" };
+  | { readonly type: "duplicateDropped" }
+  | { readonly type: "rttMeasured"; readonly rttMs: number };
 
 /**
  * Error or warning from the WebSocket transport.

@@ -1,21 +1,36 @@
 import { readU16, readU32, utf8Decode, utf8Encode, writeU16, writeU32 } from "../bytes.js";
+import type { PublishDeliveryMode } from "./types.js";
 import type { SubWireAck } from "./types.js";
 
 export const FRAME_TAG_DELIVER = 0x01;
+export const FRAME_TAG_PUBLISH_V2 = 0x02;
+export const WS_PING_LINE = "PING";
+export const WS_PONG_LINE = "PONG";
 
-export interface InboundDeliverFrame {
-  readonly tenant: string;
-  readonly channel: string;
-  readonly payload: Uint8Array;
-  readonly matchedPatterns: string[];
+export function isPongLine(text: string): boolean {
+  return text === WS_PONG_LINE;
+}
+
+function deliveryToWire(mode: PublishDeliveryMode): number {
+  switch (mode) {
+    case "deliverOneLowLatency":
+      return 1;
+    case "deliverOneRandom":
+      return 2;
+    default:
+      return 0;
+  }
 }
 
 /**
- * Builds a binary publish frame.
- *
- * Wire format: u16 tenant, tenant, u16 channel, channel, payload.
+ * Builds a binary publish frame (v1 broadcast or v2 with delivery).
  */
-export function encodePublishFrame(tenant: string, channel: string, payload: Uint8Array): Uint8Array {
+export function encodePublishFrame(
+  tenant: string,
+  channel: string,
+  payload: Uint8Array,
+  delivery: PublishDeliveryMode = "broadcast"
+): Uint8Array {
   const tenantBytes = utf8Encode(tenant);
   const channelBytes = utf8Encode(channel);
   if (tenantBytes.length === 0 || channelBytes.length === 0) {
@@ -24,8 +39,15 @@ export function encodePublishFrame(tenant: string, channel: string, payload: Uin
   if (tenantBytes.length > 0xffff || channelBytes.length > 0xffff) {
     throw new Error("tenant or channel is too long");
   }
-  const out = new Uint8Array(4 + tenantBytes.length + channelBytes.length + payload.length);
+  const headerLen = delivery === "broadcast" ? 0 : 2;
+  const out = new Uint8Array(headerLen + 4 + tenantBytes.length + channelBytes.length + payload.length);
   let offset = 0;
+  if (delivery !== "broadcast") {
+    out[offset] = FRAME_TAG_PUBLISH_V2;
+    offset += 1;
+    out[offset] = deliveryToWire(delivery);
+    offset += 1;
+  }
   writeU16(out, offset, tenantBytes.length);
   offset += 2;
   out.set(tenantBytes, offset);
@@ -36,6 +58,13 @@ export function encodePublishFrame(tenant: string, channel: string, payload: Uin
   offset += channelBytes.length;
   out.set(payload, offset);
   return out;
+}
+
+export interface InboundDeliverFrame {
+  readonly tenant: string;
+  readonly channel: string;
+  readonly payload: Uint8Array;
+  readonly matchedPatterns: string[];
 }
 
 /**

@@ -11,6 +11,12 @@ import {
 } from "../src/index.js";
 
 describe("WebSocket protocol", () => {
+  it("encodes publish v2 with delivery mode", () => {
+    const frame = encodePublishFrame("t1", "public.chat", new Uint8Array([1]), "deliverOneLowLatency");
+    assert.equal(frame[0], 0x02);
+    assert.equal(frame[1], 1);
+  });
+
   it("keeps publish frame fields", () => {
     const frame = encodePublishFrame("t1", "public.chat", new Uint8Array([1, 2, 3]));
     const decoded = decodePublishFrame(frame);
